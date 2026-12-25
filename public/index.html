@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -209,17 +209,41 @@
 
     loadUpcomingDrops();
     loadOfferPopup();
-    if (!sessionStorage.getItem('policy_seen')) {
-      setTimeout(() => {
-        document.getElementById('policy-popup').classList.add('show');
-        document.getElementById('policy-popup-overlay').classList.add('show');
-      }, 800);
-    } else if (!sessionStorage.getItem('guide_seen')) {
-      setTimeout(() => {
-        document.getElementById('guide-popup').classList.add('show');
-        document.getElementById('guide-popup-overlay').classList.add('show');
-      }, 1500);
+
+    // --- Christmas sale popup ---
+    // Shown once per browser session on entering the site. Policy/guide popups
+    // wait until it is dismissed so they never stack on top of each other.
+    const XMAS_POPUP_KEY = 'xmas_sale_seen';
+    function startOnboardingPopups() {
+      if (!sessionStorage.getItem('policy_seen')) {
+        setTimeout(() => {
+          document.getElementById('policy-popup').classList.add('show');
+          document.getElementById('policy-popup-overlay').classList.add('show');
+        }, 800);
+      } else if (!sessionStorage.getItem('guide_seen')) {
+        setTimeout(() => {
+          document.getElementById('guide-popup').classList.add('show');
+          document.getElementById('guide-popup-overlay').classList.add('show');
+        }, 1500);
+      }
     }
+    function dismissXmas(skipOnboarding) {
+      sessionStorage.setItem(XMAS_POPUP_KEY, '1');
+      document.getElementById('xmas-popup').classList.remove('show');
+      document.getElementById('xmas-popup-overlay').classList.remove('show');
+      if (skipOnboarding !== true) setTimeout(startOnboardingPopups, 400);
+    }
+    if (sessionStorage.getItem(XMAS_POPUP_KEY)) {
+      startOnboardingPopups();
+    } else {
+      setTimeout(() => {
+        document.getElementById('xmas-popup').classList.add('show');
+        document.getElementById('xmas-popup-overlay').classList.add('show');
+      }, 400);
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('xmas-popup').classList.contains('show')) dismissXmas();
+    });
     function dismissGuide() {
       sessionStorage.setItem('guide_seen', '1');
       document.getElementById('guide-popup').classList.remove('show');
@@ -227,6 +251,18 @@
     }
   </script>
 <script>function toggleNav(){document.querySelector('.navbar').classList.toggle('active')}</script>
+
+<div id="xmas-popup-overlay" class="xmas-overlay" onclick="dismissXmas()"></div>
+<div id="xmas-popup" class="xmas-popup" role="dialog" aria-modal="true" aria-labelledby="xmas-title">
+  <div class="xmas-ribbon">🎄 Merry Christmas from Mellowluv 🎄</div>
+  <button class="xmas-close" onclick="dismissXmas()" aria-label="Close Christmas sale popup">✕</button>
+  <div class="xmas-emoji">🎁 ✨ 🎄 ✨ 🎁</div>
+  <h2 id="xmas-title">Christmas Sale</h2>
+  <p class="xmas-sub">is LIVE! 🎉</p>
+  <p class="xmas-text">Celebrate the season with festive offers on handmade jewellery. Treat someone special — or yourself — to a little sparkle under the tree! 💝</p>
+  <a href="/public/jewelry.html" class="xmas-cta" onclick="dismissXmas(true)">Shop the Sale ✨</a>
+  <p class="xmas-note">Limited time only · While stocks last</p>
+</div>
 
 <div id="policy-popup-overlay" class="guide-overlay" onclick="dismissPolicy()"></div>
 <div id="policy-popup" class="guide-popup">
