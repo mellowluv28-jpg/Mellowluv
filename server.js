@@ -64,7 +64,27 @@ function buildUpiLink(upiId, upiName, amount, orderId) {
 }
 
 // A larger, higher-resolution QR scans far more reliably off a phone screen.
-const QR_OPTIONS = { width: 512, margin: 2, errorCorrectionLevel: 'M' };
+// Keep the standard 4-module quiet zone around the code.
+const QR_OPTIONS = { width: 512, margin: 4, errorCorrectionLevel: 'M' };
+
+// Single source of truth for an order's payment details. The payment page
+// fetches these by order id so the QR data URL never has to travel inside the
+// page URL (which can be truncated by mobile browsers / in-app webviews).
+async function buildPaymentDetails(order) {
+  const upiId = String((await getSetting('upi_id')) || '').trim();
+  const upiName = String((await getSetting('upi_name')) || '').trim() || 'Mellowluv';
+  const amount = Math.round(Number(order.total) || 0);
+  const upiLink = buildUpiLink(upiId, upiName, amount, order.id);
+  const qrDataUrl = await QRCode.toDataURL(upiLink, QR_OPTIONS);
+  return {
+    order_id: order.id,
+    amount,
+    upi_id: upiId,
+    upi_name: upiName,
+    upi_link: upiLink,
+    qr_code: qrDataUrl
+  };
+}
 
 // --- Migrations ---
 // Serverless (Vercel) freezes the process as soon as a response is sent, so a
@@ -293,17 +313,11 @@ app.post('/api/prebook', async (req, res) => {
     "INSERT INTO orders (customer_name, phone, instagram, address, city, state, pincode, urgency, aesthetics, extra_note, quantity, product_id, product_name, product_price, product_category, shipping_charge, total, payment_status, tracking_status, discount_applied, is_prebook, loyalty_award, whatsapp_optin) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', '', 1, $9, $10, $11, $12, $13, $14, 'unpaid', 'unverified', 0, 1, 2, $15)",
     [customer_name, phone, instagram || '', address, city || '', state || '', pincode, urgency || '', product_id, product.name, product.price, category, shipping, Math.round(total), whatsapp_optin ? 1 : 0]
   );
-  const upiId = await getSetting('upi_id');
-  const upiName = await getSetting('upi_name');
-  const upiLink = buildUpiLink(upiId, upiName, Math.round(total), result.lastInsertRowid);
-  const qrDataUrl = await QRCode.toDataURL(upiLink, QR_OPTIONS);
+  const payment = await buildPaymentDetails({ id: result.lastInsertRowid, total });
   const contactInsta = await getSetting('contact_instagram');
   res.json({
     success: true,
-    order_id: result.lastInsertRowid,
-    qr_code: qrDataUrl,
-    upi_id: String(upiId || '').trim(),
-    amount: Math.round(total),
+    ...payment,
     contact_instagram: contactInsta,
     is_prebook: true,
     loyalty: { points: info.total_loyalty_score, will_earn: 2, orders_until_discount: info.orders_until_discount, prebook_eligible: info.prebook_eligible }
@@ -382,15 +396,11 @@ app.post('/api/orders', async (req, res) => {
     const newCartOrder = await queryOne('SELECT * FROM orders WHERE id = $1', [firstOrderId]);
     if (newCartOrder) await notifyNewOrder(newCartOrder);
 
-    const upiId = await getSetting('upi_id');
-    const upiName = await getSetting('upi_name');
-    const upiLink = buildUpiLink(upiId, upiName, Math.round(grandTotal), firstOrderId);
-    const qrDataUrl = await QRCode.toDataURL(upiLink, QR_OPTIONS);
+    const payment = await buildPaymentDetails({ id: firstOrderId, total: grandTotal });
     const contactInsta = await getSetting('contact_instagram');
 
     return res.json({
-      success: true, order_id: firstOrderId, qr_code: qrDataUrl, upi_id: String(upiId || '').trim(),
-      amount: Math.round(grandTotal), contact_instagram: contactInsta,
+      success: true, ...payment, contact_instagram: contactInsta,
       is_cart: true, items: allItems.length, extra_charge: extraCharge, discount_applied: discountAmount > 0,
       loyalty: { points: loyaltyInfo.total_loyalty_score, will_earn: 1, orders_until_discount: loyaltyInfo.orders_until_discount, prebook_eligible: loyaltyInfo.prebook_eligible }
     });
@@ -433,18 +443,12 @@ app.post('/api/orders', async (req, res) => {
   const newOrder = await queryOne('SELECT * FROM orders WHERE id = $1', [result.lastInsertRowid]);
   if (newOrder) await notifyNewOrder(newOrder);
 
-  const upiId = await getSetting('upi_id');
-  const upiName = await getSetting('upi_name');
-  const upiLink = buildUpiLink(upiId, upiName, Math.round(total), result.lastInsertRowid);
-  const qrDataUrl = await QRCode.toDataURL(upiLink, QR_OPTIONS);
+  const payment = await buildPaymentDetails({ id: result.lastInsertRowid, total });
   const contactInsta = await getSetting('contact_instagram');
 
   res.json({
     success: true,
-    order_id: result.lastInsertRowid,
-    qr_code: qrDataUrl,
-    upi_id: String(upiId || '').trim(),
-    amount: Math.round(total),
+    ...payment,
     contact_instagram: contactInsta,
     extra_charge: extraCharge,
     discount_applied: discountApplied === 1,
@@ -465,6 +469,21 @@ app.get('/api/orders/track', async (req, res) => {
   const orders = await query('SELECT id, customer_name, product_name, quantity, total, status, payment_status, tracking_status, tracking_id, product_category, created_at FROM orders WHERE phone = $1 ORDER BY created_at DESC', [phone]);
   if (orders.length === 0) return res.status(404).json({ error: 'No orders found for this phone number.' });
   res.json(orders);
+});
+
+app.get('/api/orders/:id/payment', async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid order ID' });
+  const order = await queryOne('SELECT * FROM orders WHERE id = $1', [req.params.id]);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  res.set('Cache-Control', 'no-store');
+  const payment = await buildPaymentDetails(order);
+  const contactInsta = await getSetting('contact_instagram');
+  res.json({
+    success: true,
+    ...payment,
+    payment_status: order.payment_status,
+    contact_instagram: contactInsta
+  });
 });
 
 app.get('/api/orders/:id', async (req, res) => {

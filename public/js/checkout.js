@@ -286,10 +286,16 @@ async function placeOrder(event) {
     const result = await res.json();
     if (result.success) {
       if (cartData) localStorage.removeItem('mellowluv_cart');
-      const ci = result.contact_instagram ? `&ci=${encodeURIComponent(result.contact_instagram)}` : '';
       const loyaltyPts = result.loyalty ? result.loyalty.points : 0;
-      const lp = `&lp=${loyaltyPts}&lw=1`;
-      window.location.href = `/public/order-success.html?order=${result.order_id}&qr=${encodeURIComponent(result.qr_code)}&upi=${encodeURIComponent(result.upi_id)}&amount=${result.amount}${ci}${lp}`;
+      // Keep the success URL short: the payment page fetches the QR/UPI details
+      // by order id. Embedding the QR image here broke long URLs in some apps.
+      const successParams = new URLSearchParams({
+        order: String(result.order_id),
+        lp: String(loyaltyPts),
+        lw: '1'
+      });
+      if (result.contact_instagram) successParams.set('ci', result.contact_instagram);
+      window.location.href = '/public/order-success.html?' + successParams.toString();
     } else {
       alert(result.error || 'Failed to place order');
       submitBtn.disabled = false;

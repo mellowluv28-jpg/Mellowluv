@@ -40,12 +40,13 @@
         <div style="background:linear-gradient(135deg,#fce4ec,#fef4f6);border:3px solid #e8a0b4;border-radius:16px;padding:20px;margin:12px 0;box-shadow:0 4px 20px rgba(232,160,180,0.15);">
           <div style="font-size:16px;font-weight:800;color:#d4808a;margin-bottom:12px;text-align:center;">📸 STEP 1: PAY & UPLOAD SCREENSHOT</div>
           <div class="qr-container">
-            <img id="qr-image" src="" alt="Scan to pay">
+            <img id="qr-image" src="" alt="Scan to pay with any UPI app" style="display:none;">
+            <div id="qr-status" class="qr-loading">Loading your payment QR…</div>
           </div>
           <div class="upi-details">
             Pay to UPI ID: <strong id="display-upi"></strong>
           </div>
-          <a id="upi-pay-link" class="btn-paid" style="display:block;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;margin:0 0 12px;" href="#">📲 Open UPI App &amp; Pay</a>
+          <a id="upi-pay-link" class="btn-paid" style="display:none;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;margin:0 0 12px;" href="#">📲 Open UPI App &amp; Pay</a>
           <div style="background:#e8f5e9;color:#2e7d32;border:2px solid #a5d6a7;border-radius:12px;padding:10px 12px;margin:12px 0;text-align:center;font-size:13px;font-weight:500;">
             📱 Scan & pay — your Order <strong>#<span id="note-order-id2"></span></strong> is already in the note.
           </div>
@@ -89,24 +90,99 @@
   <script src="/public/js/main.js"></script>
   <script>
     const params = new URLSearchParams(window.location.search);
-    const qrData = params.get('qr') || '';
-    // URLSearchParams already decodes the value; do not decode a second time.
-    document.getElementById('qr-image').src = qrData;
-    document.getElementById('display-upi').textContent = params.get('upi') || '';
-    document.getElementById('display-amount').textContent = '₹' + (params.get('amount') || '0');
-    document.getElementById('display-order-id').textContent = params.get('order') || 'N/A';
-    document.getElementById('note-order-id2').textContent = params.get('order') || 'N/A';
-
-    // Tap-to-pay fallback for people who cannot scan the QR on their phone.
-    const upiForLink = params.get('upi') || '';
+    const orderId = params.get('order') || '';
+    const qrImg = document.getElementById('qr-image');
+    const qrStatus = document.getElementById('qr-status');
+    const upiEl = document.getElementById('display-upi');
+    const amountEl = document.getElementById('display-amount');
     const payLink = document.getElementById('upi-pay-link');
-    if (upiForLink) {
-      const amt = Number(params.get('amount') || 0).toFixed(2);
-      const note = 'Order-' + (params.get('order') || '');
-      payLink.href = `upi://pay?pa=${upiForLink}&am=${amt}&tn=${encodeURIComponent(note)}&cu=INR`;
-    } else {
-      payLink.style.display = 'none';
+    const noteOrderEl = document.getElementById('note-order-id2');
+    const displayOrderEl = document.getElementById('display-order-id');
+
+    displayOrderEl.textContent = orderId || 'N/A';
+    noteOrderEl.textContent = orderId || 'N/A';
+
+    function buildPayLink(upi, amount, id) {
+      const amt = Number(amount || 0).toFixed(2);
+      const note = 'Order-' + id;
+      return `upi://pay?pa=${String(upi || '').trim()}&pn=Mellowluv&am=${amt}&tn=${encodeURIComponent(note)}&cu=INR`;
     }
+
+    function showPaymentDetails(info) {
+      qrImg.onload = () => { qrImg.style.display = 'block'; qrStatus.style.display = 'none'; };
+      qrImg.onerror = () => showQrError('The QR image could not be displayed. Use the UPI ID or Open UPI App below.');
+      qrImg.src = info.qr_code;
+      upiEl.textContent = info.upi_id || '';
+      amountEl.textContent = '₹' + Number(info.amount || 0);
+      const payLinkHref = info.upi_link || (info.upi_id ? buildPayLink(info.upi_id, info.amount, orderId) : '');
+      if (payLinkHref) {
+        payLink.href = payLinkHref;
+        payLink.style.display = 'block';
+      } else {
+        payLink.style.display = 'none';
+      }
+    }
+
+    function showQrError(message) {
+      qrImg.style.display = 'none';
+      qrStatus.style.display = 'block';
+      qrStatus.textContent = '';
+      const text = document.createElement('div');
+      text.textContent = message;
+      qrStatus.appendChild(text);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'qr-retry';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', loadPaymentInfo);
+      qrStatus.appendChild(retry);
+    }
+
+    function applyContact(handle) {
+      if (!handle) return;
+      const contact = String(handle).replace(/^Instagram\s*-\s*/i, '');
+      document.getElementById('contact-insta').textContent = 'Instagram - ' + contact;
+      const fi = document.getElementById('footer-insta');
+      if (fi) fi.textContent = 'Instagram - ' + contact;
+    }
+
+    // Backwards compatibility for an already-open/share link created before
+    // the QR moved off the URL. New links only carry the order id.
+    function loadLegacyPayment() {
+      const legacyQr = params.get('qr') || '';
+      const legacyUpi = params.get('upi') || '';
+      if (!legacyQr || !legacyUpi || legacyQr.indexOf('data:image/') !== 0) return false;
+      const legacyAmount = params.get('amount') || 0;
+      showPaymentDetails({
+        qr_code: legacyQr, upi_id: legacyUpi, amount: legacyAmount,
+        upi_link: buildPayLink(legacyUpi, legacyAmount, orderId)
+      });
+      return true;
+    }
+
+    async function loadPaymentInfo() {
+      if (!orderId) {
+        if (!loadLegacyPayment()) showQrError('Order ID not found. Please place your order again or contact us on Instagram.');
+        return;
+      }
+      qrImg.style.display = 'none';
+      qrStatus.style.display = 'block';
+      qrStatus.textContent = 'Loading your payment QR…';
+      payLink.style.display = 'none';
+      try {
+        const res = await fetch('/api/orders/' + encodeURIComponent(orderId) + '/payment', { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.qr_code) throw new Error(data.error || 'Could not load payment details.');
+        showPaymentDetails(data);
+        if (data.contact_instagram) applyContact(data.contact_instagram);
+      } catch (err) {
+        if (loadLegacyPayment()) return;
+        showQrError((err && err.message) || 'Could not load payment details. Check your connection and try again.');
+      }
+    }
+
+    const contactInsta = params.get('ci') || '';
+    if (contactInsta) applyContact(contactInsta);
 
     const loyaltyPts = parseInt(params.get('lp') || '0');
     const loyaltyWillEarn = parseInt(params.get('lw') || '0');
@@ -116,15 +192,9 @@
       el.innerHTML = `<strong>⭐ Loyalty Points:</strong> You'll earn <strong>${loyaltyWillEarn}</strong> point${loyaltyWillEarn > 1 ? 's' : ''} from this order! 🎉<br><small style="color:#b0878f;">🎁 Higher loyalty = higher chances of winning freebies!</small>`;
     }
 
-    const contactInsta = decodeURIComponent(params.get('ci') || '');
-    if (contactInsta) {
-      document.getElementById('contact-insta').textContent = 'Instagram - ' + contactInsta;
-      const fi = document.getElementById('footer-insta');
-      if (fi) fi.textContent = 'Instagram - ' + contactInsta;
-    }
+    loadPaymentInfo();
 
     async function uploadScreenshot() {
-      const orderId = params.get('order');
       const input = document.getElementById('screenshot-input');
       const btn = document.getElementById('upload-btn');
       const status = document.getElementById('upload-status');

@@ -233,10 +233,15 @@
         });
         const result = await res.json();
         if (result.success) {
-          const ci = result.contact_instagram ? '&ci=' + encodeURIComponent(result.contact_instagram) : '';
-          const lw = 2;
-          const lp = result.loyalty ? result.loyalty.points : 0;
-          window.location.href = '/public/order-success.html?order=' + result.order_id + '&qr=' + encodeURIComponent(result.qr_code) + '&upi=' + encodeURIComponent(result.upi_id) + '&amount=' + result.amount + ci + '&lp=' + lp + '&lw=' + lw;
+          const loyaltyPts = result.loyalty ? result.loyalty.points : 0;
+          // Short URL only; the success page loads the QR/UPI details from the API.
+          const successParams = new URLSearchParams({
+            order: String(result.order_id),
+            lp: String(loyaltyPts),
+            lw: '2'
+          });
+          if (result.contact_instagram) successParams.set('ci', result.contact_instagram);
+          window.location.href = '/public/order-success.html?' + successParams.toString();
         } else {
           alert(result.error || 'Failed to pre-book');
           submitBtn.disabled = false;
